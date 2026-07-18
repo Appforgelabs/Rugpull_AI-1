@@ -428,7 +428,7 @@ with st.sidebar:
 
 # ---- tabs ------------------------------------------------------------------
 ALL_TABS = [("⬢ Dashboard", "tab_dash"), ("Analyzer", "tab1"),
-            ("Trading", "tab_trade"), ("Scenarios", "tab_sc"),
+            ("Trading", "tab_trade"), ("CVD", "tab_cvd"), ("Scenarios", "tab_sc"),
             ("Research", "tab_research"), ("Paper Trade", "tab_paper"),
             ("Report", "tab_report"), ("Macro", "tab_macro"),
             ("Backtest", "tab_bt"), ("Learn", "tab_learn"),
@@ -440,7 +440,7 @@ if "⚙ Settings" not in _visible:      # can never be hidden — it's the way b
     _visible.append("⚙ Settings")
 _created = st.tabs(_visible)
 _lookup = dict(zip(_visible, _created))
-tab_dash, tab1, tab_trade, tab_sc, tab_research, tab_paper, tab_report, \
+tab_dash, tab1, tab_trade, tab_cvd, tab_sc, tab_research, tab_paper, tab_report, \
     tab_macro, tab_bt, tab_learn, tab2, tab_map, tab_seas, tab_set = (
         _lookup.get(n) for n, _ in ALL_TABS)
 
@@ -884,6 +884,156 @@ if tab_trade is not None:
                     st.caption("Trend votes are deduplicated (MA structure is one "
                                "vote, not five). Oscillator stretch is shown above, "
                                "not counted here. " + sg.get("note", ""))
+
+if tab_cvd is not None:
+    with tab_cvd:
+        import cvd_analysis as CVD
+        import cvd_chart as CVDC
+
+        st.caption("Cumulative Volume Delta — the running sum of signed intraday "
+                   "volume. True CVD needs tick-level aggressor data; FMP gives "
+                   "OHLCV bars, so each bar's delta is approximated from where it "
+                   "closed inside its range (the same proxy the volume profile "
+                   "uses). Stored until you Update. These are reads, not "
+                   "probabilities.")
+
+        def _fmt_vol(v):
+            if v is None:
+                return "—"
+            a = abs(v)
+            if a >= 1e9: return f"{v/1e9:+.2f}B"
+            if a >= 1e6: return f"{v/1e6:+.2f}M"
+            if a >= 1e3: return f"{v/1e3:+.1f}K"
+            return f"{v:+.0f}"
+
+        c1, c2, c3, c4 = st.columns([1, 1, 1.7, 1])
+        with c1:
+            cvd_interval = st.selectbox(
+                "Interval", ["1min", "5min", "15min", "30min", "1hour"],
+                index=1, key="cvd_interval",
+                help="5min is the safe default — some FMP plans don't include "
+                     "1-minute bars. If the interval you pick isn't on your "
+                     "plan, the fetch automatically cascades to a coarser one "
+                     "and tells you.")
+        with c2:
+            cvd_days = st.slider("Days back", 1, 10, 5, key="cvd_days")
+        with c3:
+            cvd_method = st.selectbox(
+                "Delta method", list(CVD.DELTA_METHODS), index=0,
+                key="cvd_method",
+                format_func=lambda k: CVD.DELTA_METHODS[k])
+        with c4:
+            st.write("")
+            st.write("")
+            cvd_go = st.button("⟳ Update CVD", type="primary", key="cvd_update")
+
+        if cvd_go:
+            prog = st.progress(0.0)
+            ok_count, fails, fallbacks = 0, [], []
+            for i, s in enumerate(syms):
+                try:
+                    res = CVD.fetch_cvd(client, s, interval=cvd_interval,
+                                        days_back=cvd_days, method=cvd_method)
+                    SS.save_cvd(s, res)
+                    if res.get("ok"):
+                        ok_count += 1
+                        if res.get("fallback"):
+                            fallbacks.append(
+                                f"{s}: {cvd_interval} → {res['interval_used']}")
+                    else:
+                        fails.append(f"{s}: {res.get('note', 'no data')}")
+                except Exception as e:
+                    fails.append(f"{s}: {type(e).__name__}: {e}")
+                prog.progress((i + 1) / max(len(syms), 1))
+            prog.empty()
+            if ok_count:
+                st.success(f"Updated {ok_count}/{len(syms)} tickers.")
+            for fb in fallbacks:
+                st.warning(f"Interval fallback — {fb} (your plan likely "
+                           f"doesn't include the requested interval)")
+            for f in fails:
+                st.error(f)
+            if ok_count:
+                st.rerun()
+
+        cvd_have = []
+        for s in syms:
+            snap = SS.load_snapshot(s)
+            if snap and (snap.get("cvd") or {}).get("ok"):
+                cvd_have.append(s)
+
+        if not cvd_have:
+            st.info("No CVD data yet. Hit **⟳ Update CVD** above.")
+        else:
+            sel = st.selectbox("Symbol", cvd_have, key="cvd_sym")
+            res = (SS.load_snapshot(sel) or {}).get("cvd") or {}
+            stats = res.get("stats") or {}
+            slope = res.get("slope") or {}
+            divg = res.get("divergence") or {}
+
+            if res.get("fallback"):
+                st.caption(f"Showing **{res.get('interval_used')}** bars — "
+                           f"{res.get('interval_requested')} wasn't available "
+                           f"on this plan/key.")
+            else:
+                st.caption(f"{res.get('interval_used')} bars · "
+                           f"{res.get('first')} → {res.get('last')} · "
+                           f"fetched {res.get('fetched_at')}")
+
+            m1, m2, m3, m4 = st.columns(4)
+            with m1:
+                st.metric("Flow (recent)", slope.get("read", "—"),
+                          f"{slope['norm']:+.2f}× avg bar" if slope.get("ok") else None)
+            with m2:
+                bs = stats.get("buy_share")
+                st.metric("Buy-side share", f"{bs*100:.0f}%" if bs is not None else "—",
+                          "of signed volume")
+            with m3:
+                st.metric("Net delta (window)", _fmt_vol(stats.get("net_delta")),
+                          f"price {stats.get('price_chg_pct'):+.2f}%"
+                          if stats.get("price_chg_pct") is not None else None)
+            with m4:
+                kind = (divg.get("kind") or "—").upper()
+                st.metric("Price↔CVD divergence", kind,
+                          f"last {divg.get('bars')} bars" if divg.get("ok") else None)
+
+            st.components.v1.html(
+                f'<meta charset="utf-8">{CVDC.render_cvd_html(res)}',
+                height=545, scrolling=False)
+
+            for r in res.get("synthesis") or []:
+                st.markdown(f"- {r}")
+
+            with st.expander("Per-session flow"):
+                st.dataframe(res.get("sessions") or [],
+                             use_container_width=True, hide_index=True)
+                st.caption("`agree` = the day's net delta and its price move "
+                           "pointed the same way. A disagreement day is where "
+                           "absorption may be happening.")
+            with st.expander("Biggest single-bar prints"):
+                st.dataframe(stats.get("top_bars") or [],
+                             use_container_width=True, hide_index=True)
+                st.caption("The five largest |delta| bars in the window — "
+                           "where the aggressive flow actually showed up.")
+            with st.expander("How to read this (and its limits)"):
+                st.markdown(
+                    "- **CVD rising + price rising** — buyers in control, trend "
+                    "has fuel. **CVD falling + price falling** — sellers in "
+                    "control.\n"
+                    "- **CVD flat/falling while price rises** (bearish "
+                    "divergence) — the rally is running on thinner buying; "
+                    "watch for stalls. Mirror image at lows is bullish.\n"
+                    "- **Session-anchored** CVD resets each day — use it for "
+                    "today's tape; **cumulative** shows positioning over the "
+                    "whole window.\n"
+                    "- **Honest limit:** without tick data, a bar's delta is "
+                    "estimated from its shape. A bar that closed near its high "
+                    "counts as mostly buying even if the last trade was a "
+                    "sell. Coarser intervals (15min+) smooth this away faster "
+                    "— treat the read as directional, not exact.\n"
+                    "- **Interval note:** 1-minute bars give the sharpest "
+                    "approximation but aren't on every FMP plan; the tool "
+                    "falls back automatically and labels what it used.")
 
 if tab_research is not None:
     with tab_research:

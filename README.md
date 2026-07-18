@@ -49,6 +49,15 @@ technicals.py   momentum, VWAP±sigma bands, ATR, support/resistance,
 signals.py      macro_regime (yield-curve tilt) + pluggable sentiment providers
                 (FMP news default; X optional, off by default).
 analyze.py      orchestrator: blends legs via WEIGHTS, prints report, ranks.
+cvd_analysis.py intraday Cumulative Volume Delta from FMP bars. Per-bar delta
+                is APPROXIMATED (close location in range × volume — the same
+                proxy as volume_profile.py, or full-bar sign by direction).
+                Cumulative + session-anchored CVD, price↔CVD divergence flags,
+                per-session flow table. If your FMP plan lacks the requested
+                interval (e.g. 1min), it cascades to a coarser one and labels
+                what it used.
+cvd_chart.py    self-contained price + CVD canvas widget (no external libs):
+                cumulative/session toggle, delta histogram, hover crosshair.
 streamlit_app.py web UI wrapper (sliders for weights, key via st.secrets).
 ```
 
