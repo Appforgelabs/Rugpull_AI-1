@@ -906,6 +906,29 @@ if tab_cvd is not None:
             if a >= 1e3: return f"{v/1e3:+.1f}K"
             return f"{v:+.0f}"
 
+        # Store CVD results. Uses SS.save_cvd when present; if the deployed
+        # snapshot_store.py predates it, falls back to writing the cvd slice
+        # directly with primitives every snapshot_store version has — so a
+        # stale helper file never blocks the tab (just nags once, softly).
+        _ss_stale = not hasattr(SS, "save_cvd")
+
+        def _cvd_store(sym, res):
+            if not _ss_stale:
+                return SS.save_cvd(sym, res)
+            import json as _json, time as _time
+            snap = SS.load_snapshot(sym) or {"symbol": sym.upper()}
+            snap["fetched_at"] = int(_time.time())
+            snap["cvd"] = res
+            SS._path(sym).write_text(_json.dumps(snap))
+            return snap
+
+        if _ss_stale:
+            st.warning("⚠ STALE FILE: the deployed snapshot_store.py predates "
+                       "the CVD update — no problem, a built-in fallback keeps "
+                       "this tab working. When convenient, upload the latest "
+                       "snapshot_store.py (and cvd_analysis.py / cvd_chart.py), "
+                       "reboot, hard-refresh.")
+
         cvd_pick = st.multiselect(
             "Tickers to update", syms, default=syms, key="cvd_pick",
             help="One intraday call per ticker — pick just the few names "
@@ -934,13 +957,7 @@ if tab_cvd is not None:
             cvd_go = st.button("⟳ Update CVD", type="primary", key="cvd_update")
 
         if cvd_go:
-            if not hasattr(SS, "save_cvd"):
-                st.error("⚠ STALE FILE: the deployed snapshot_store.py predates "
-                         "the CVD update (no `save_cvd`). Upload the latest "
-                         "snapshot_store.py — it changed with the CVD feature, "
-                         "along with the new cvd_analysis.py and cvd_chart.py — "
-                         "then reboot the app and hard-refresh.")
-            elif not cvd_pick:
+            if not cvd_pick:
                 st.warning("No tickers selected — pick at least one above.")
             else:
                 prog = st.progress(0.0)
@@ -949,7 +966,7 @@ if tab_cvd is not None:
                     try:
                         res = CVD.fetch_cvd(client, s, interval=cvd_interval,
                                             days_back=cvd_days, method=cvd_method)
-                        SS.save_cvd(s, res)
+                        _cvd_store(s, res)
                         if res.get("ok"):
                             ok_count += 1
                             if res.get("fallback"):
