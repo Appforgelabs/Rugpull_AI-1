@@ -906,6 +906,12 @@ if tab_cvd is not None:
             if a >= 1e3: return f"{v/1e3:+.1f}K"
             return f"{v:+.0f}"
 
+        cvd_pick = st.multiselect(
+            "Tickers to update", syms, default=syms, key="cvd_pick",
+            help="One intraday call per ticker — pick just the few names "
+                 "you're watching instead of the whole list to save API "
+                 "calls. Selection is remembered for the session.")
+
         c1, c2, c3, c4 = st.columns([1, 1, 1.7, 1])
         with c1:
             cvd_interval = st.selectbox(
@@ -928,33 +934,42 @@ if tab_cvd is not None:
             cvd_go = st.button("⟳ Update CVD", type="primary", key="cvd_update")
 
         if cvd_go:
-            prog = st.progress(0.0)
-            ok_count, fails, fallbacks = 0, [], []
-            for i, s in enumerate(syms):
-                try:
-                    res = CVD.fetch_cvd(client, s, interval=cvd_interval,
-                                        days_back=cvd_days, method=cvd_method)
-                    SS.save_cvd(s, res)
-                    if res.get("ok"):
-                        ok_count += 1
-                        if res.get("fallback"):
-                            fallbacks.append(
-                                f"{s}: {cvd_interval} → {res['interval_used']}")
-                    else:
-                        fails.append(f"{s}: {res.get('note', 'no data')}")
-                except Exception as e:
-                    fails.append(f"{s}: {type(e).__name__}: {e}")
-                prog.progress((i + 1) / max(len(syms), 1))
-            prog.empty()
-            if ok_count:
-                st.success(f"Updated {ok_count}/{len(syms)} tickers.")
-            for fb in fallbacks:
-                st.warning(f"Interval fallback — {fb} (your plan likely "
-                           f"doesn't include the requested interval)")
-            for f in fails:
-                st.error(f)
-            if ok_count:
-                st.rerun()
+            if not hasattr(SS, "save_cvd"):
+                st.error("⚠ STALE FILE: the deployed snapshot_store.py predates "
+                         "the CVD update (no `save_cvd`). Upload the latest "
+                         "snapshot_store.py — it changed with the CVD feature, "
+                         "along with the new cvd_analysis.py and cvd_chart.py — "
+                         "then reboot the app and hard-refresh.")
+            elif not cvd_pick:
+                st.warning("No tickers selected — pick at least one above.")
+            else:
+                prog = st.progress(0.0)
+                ok_count, fails, fallbacks = 0, [], []
+                for i, s in enumerate(cvd_pick):
+                    try:
+                        res = CVD.fetch_cvd(client, s, interval=cvd_interval,
+                                            days_back=cvd_days, method=cvd_method)
+                        SS.save_cvd(s, res)
+                        if res.get("ok"):
+                            ok_count += 1
+                            if res.get("fallback"):
+                                fallbacks.append(
+                                    f"{s}: {cvd_interval} → {res['interval_used']}")
+                        else:
+                            fails.append(f"{s}: {res.get('note', 'no data')}")
+                    except Exception as e:
+                        fails.append(f"{s}: {type(e).__name__}: {e}")
+                    prog.progress((i + 1) / max(len(cvd_pick), 1))
+                prog.empty()
+                if ok_count:
+                    st.success(f"Updated {ok_count}/{len(cvd_pick)} tickers.")
+                for fb in fallbacks:
+                    st.warning(f"Interval fallback — {fb} (your plan likely "
+                               f"doesn't include the requested interval)")
+                for f in fails:
+                    st.error(f)
+                if ok_count:
+                    st.rerun()
 
         cvd_have = []
         for s in syms:
