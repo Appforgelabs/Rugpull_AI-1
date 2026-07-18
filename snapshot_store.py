@@ -64,3 +64,52 @@ def save_cvd(sym: str, cvd: dict) -> dict:
     """Update just the CVD slice of a snapshot, preserving everything else."""
     return save_snapshot(sym, result=None, price_series=None, trading=None,
                          cvd=cvd)
+
+
+MACRO_PATH = SNAP_DIR / "_macro.json"
+
+
+def save_macro(macro: dict) -> dict:
+    payload = {"fetched_at": int(time.time()), "macro": macro}
+    MACRO_PATH.write_text(json.dumps(payload))
+    return payload
+
+
+def load_macro() -> dict | None:
+    if not MACRO_PATH.exists():
+        return None
+    try:
+        return json.loads(MACRO_PATH.read_text())
+    except Exception:
+        return None
+
+
+def age_str(snap: dict) -> str:
+    if not snap or "fetched_at" not in snap:
+        return "never"
+    secs = int(time.time()) - snap["fetched_at"]
+    if secs < 90:
+        return "just now"
+    mins = secs // 60
+    if mins < 60:
+        return f"{mins}m ago"
+    hrs = mins // 60
+    if hrs < 24:
+        return f"{hrs}h ago"
+    return f"{hrs // 24}d ago"
+
+
+def all_snapshots() -> dict[str, dict]:
+    out = {}
+    for p in SNAP_DIR.glob("*.json"):
+        try:
+            out[p.stem] = json.loads(p.read_text())
+        except Exception:
+            continue
+    return out
+
+
+def delete_snapshot(sym: str) -> None:
+    p = _path(sym)
+    if p.exists():
+        p.unlink()
